@@ -74,30 +74,30 @@ export function AuthModal({ onAuthenticated }: AuthModalProps) {
               </div>
               <div>
                 <h1 className="text-2xl font-extrabold tracking-tight">Twiggy Genie</h1>
-                <p className="text-xs font-medium text-orange-300">MCP-powered AI food ordering</p>
+                <p className="text-xs font-medium text-orange-300">Smart food delivery</p>
               </div>
             </div>
 
             <h2 className="mt-8 text-2xl font-bold leading-snug">
-              Order safely from any AI assistant — or right here in chat.
+            Good food, ordered your way.
             </h2>
             <p className="mt-3 text-sm text-stone-300 leading-relaxed">
-              120 restaurants, 3,000 dishes across 6 cities. Hard code-level guardrails protect your diet, allergens, budget, and delivery address.
+            Browse 120 restaurants across Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, and Pune — matched to your taste and budget.
             </p>
           </div>
 
           <div className="mt-8 space-y-2.5 text-xs text-stone-200">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
-              <span>Code-enforced allergen, diet &amp; ₹2,000 guardrails</span>
+              <span>Your diet and allergies are always respected</span>
             </div>
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-orange-400 shrink-0" />
-              <span>Remote Streamable HTTP MCP at <code className="text-orange-200">/mcp</code></span>
+              <span>Preview every order before it goes through</span>
             </div>
             <div className="flex items-center gap-2">
               <Utensils className="h-4 w-4 text-amber-400 shrink-0" />
-              <span>Voice ordering, Hinglish &amp; shared Group Orders</span>
+              <span>Live tracking, voice chat, and group orders</span>
             </div>
           </div>
         </div>
