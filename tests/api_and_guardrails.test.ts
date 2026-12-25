@@ -228,3 +228,31 @@ test('Per-user isolation and prompt-injection sanitization work properly', async
   });
   assert.equal(hijack.status, 400);
 });
+
+test('Stateless HMAC-signed tokens survive serverless cold starts (missing DB token/user rows)', async () => {
+  const { token, user } = await createEvalToken({
+    diet: 'veg',
+    allergens: ['peanut'],
+    city: 'Bengaluru',
+    budget: 500,
+  });
+
+  // Simulate hitting a fresh Vercel serverless instance where auth_tokens & user row don't exist yet
+  const db = await getDb();
+  runSql(db, 'DELETE FROM auth_tokens WHERE user_id = ?', [user.id]);
+  runSql(db, 'DELETE FROM users WHERE id = ?', [user.id]);
+
+  // Token must still authenticate cleanly and rehydrate the user!
+  const chatRes = await fetch(`${baseUrl}/api/chat`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ message: 'something spicy under 300', stream: false }),
+  });
+  assert.equal(chatRes.status, 200);
+  const chatBody = (await chatRes.json()) as { reply: string; trace: unknown[] };
+  assert.ok(chatBody.reply.length > 0);
+  assert.ok(Array.isArray(chatBody.trace) && chatBody.trace.length > 0);
+});

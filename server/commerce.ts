@@ -9,7 +9,14 @@ import {
   normalizeAllergens,
   normalizeDiet,
 } from './guardrails.js';
-import { generateId, generateOpaqueToken, hashToken, sanitizeUntrustedText } from './security.js';
+import {
+  generateId,
+  generateOpaqueToken,
+  hashToken,
+  sanitizeUntrustedText,
+  signStatelessToken,
+  verifyStatelessToken,
+} from './security.js';
 import { orderEvents, startOrderSimulation, stopOrderSimulation } from './simulator.js';
 import type {
   CartItem,
@@ -138,13 +145,32 @@ function mapOrderRow(row: Record<string, unknown>): OrderRecord {
 
 export async function issueAuthToken(userId: string, label = 'session', ttlDays = 30): Promise<string> {
   const db = await getDb();
-  const rawToken = generateOpaqueToken('twg');
-  const tokenHash = hashToken(rawToken);
+  const user = await getUserById(userId);
   const now = new Date();
   const expires = new Date(now.getTime() + ttlDays * 86_400_000);
+
+  const rawToken = user
+    ? signStatelessToken({
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        city: user.city,
+        address: user.address,
+        lat: user.lat,
+        lng: user.lng,
+        diet: user.diet,
+        allergens: user.allergens,
+        budget: user.budget,
+        isEvalUser: user.isEvalUser,
+        createdAt: user.createdAt,
+        exp: expires.getTime(),
+      })
+    : generateOpaqueToken('twg');
+
+  const tokenHash = hashToken(rawToken);
   runSql(
     db,
-    'INSERT INTO auth_tokens (token_hash, user_id, label, created_at, expires_at) VALUES (?, ?, ?, ?, ?)',
+    'INSERT OR REPLACE INTO auth_tokens (token_hash, user_id, label, created_at, expires_at) VALUES (?, ?, ?, ?, ?)',
     [tokenHash, userId, label, now.toISOString(), expires.toISOString()]
   );
   return rawToken;
@@ -152,8 +178,9 @@ export async function issueAuthToken(userId: string, label = 'session', ttlDays 
 
 export async function getUserByToken(rawToken: string): Promise<UserProfile | null> {
   if (!rawToken || !rawToken.trim()) return null;
+  const trimmed = rawToken.trim();
   const db = await getDb();
-  const tokenHash = hashToken(rawToken.trim());
+  const tokenHash = hashToken(trimmed);
   const row = queryOne<Record<string, unknown>>(
     db,
     `SELECT u.*, t.expires_at FROM auth_tokens t
@@ -161,11 +188,61 @@ export async function getUserByToken(rawToken: string): Promise<UserProfile | nu
      WHERE t.token_hash = ?`,
     [tokenHash]
   );
-  if (!row) return null;
-  if (row.expires_at && new Date(String(row.expires_at)).getTime() < Date.now()) {
-    return null;
+  if (row) {
+    if (row.expires_at && new Date(String(row.expires_at)).getTime() < Date.now()) {
+      return null;
+    }
+    return mapUserRow(row);
   }
-  return mapUserRow(row);
+
+  // Fallback for serverless cold starts / multiple Vercel instances:
+  // verify HMAC-signed stateless token and rehydrate user row locally.
+  const payload = verifyStatelessToken(trimmed);
+  if (!payload) return null;
+
+  const existingUser = await getUserById(payload.id);
+  if (!existingUser) {
+    runSql(
+      db,
+      `INSERT OR IGNORE INTO users
+        (id, email, password_hash, name, city, address, lat, lng, diet, allergens_json, budget, is_eval_user, created_at)
+       VALUES (?, ?, 'stateless-rehydrated', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        payload.id,
+        payload.email,
+        payload.name,
+        payload.city,
+        payload.address,
+        payload.lat,
+        payload.lng,
+        normalizeDiet(payload.diet),
+        JSON.stringify(normalizeAllergens(payload.allergens)),
+        payload.budget,
+        payload.isEvalUser ? 1 : 0,
+        payload.createdAt || new Date().toISOString(),
+      ]
+    );
+  }
+  runSql(
+    db,
+    'INSERT OR IGNORE INTO auth_tokens (token_hash, user_id, label, created_at, expires_at) VALUES (?, ?, ?, ?, ?)',
+    [tokenHash, payload.id, 'rehydrated', new Date().toISOString(), new Date(payload.exp).toISOString()]
+  );
+
+  return (await getUserById(payload.id)) ?? {
+    id: payload.id,
+    email: payload.email,
+    name: payload.name,
+    city: payload.city,
+    address: payload.address,
+    lat: payload.lat,
+    lng: payload.lng,
+    diet: normalizeDiet(payload.diet),
+    allergens: normalizeAllergens(payload.allergens),
+    budget: payload.budget,
+    isEvalUser: payload.isEvalUser,
+    createdAt: payload.createdAt,
+  };
 }
 
 export async function getUserById(userId: string): Promise<UserProfile | null> {

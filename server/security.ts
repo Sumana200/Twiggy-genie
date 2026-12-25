@@ -24,6 +24,58 @@ export function hashToken(token: string): string {
   return crypto.createHmac('sha256', config.tokenSecret).update(token).digest('hex');
 }
 
+export interface SignedTokenPayload {
+  id: string;
+  email: string;
+  name: string;
+  city: string;
+  address: string;
+  lat: number;
+  lng: number;
+  diet: string;
+  allergens: string[];
+  budget: number;
+  isEvalUser: boolean;
+  createdAt: string;
+  exp: number;
+}
+
+/**
+ * Signs a stateless bearer token (`twg_<base64url>.<hmac>`) so tokens remain valid across
+ * serverless cold starts and multiple Vercel instances while still supporting DB lookup.
+ */
+export function signStatelessToken(payload: SignedTokenPayload): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
+  const sig = crypto.createHmac('sha256', config.tokenSecret).update(encoded).digest('base64url');
+  return `twg_${encoded}.${sig}`;
+}
+
+export function verifyStatelessToken(rawToken: string): SignedTokenPayload | null {
+  if (!rawToken.startsWith('twg_')) return null;
+  const body = rawToken.slice(4);
+  const dotIdx = body.lastIndexOf('.');
+  if (dotIdx <= 0) return null;
+  const encoded = body.slice(0, dotIdx);
+  const sig = body.slice(dotIdx + 1);
+  if (!encoded || !sig) return null;
+
+  const expectedSig = crypto.createHmac('sha256', config.tokenSecret).update(encoded).digest('base64url');
+  const actualBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (actualBuf.length !== expectedBuf.length) return null;
+  if (!crypto.timingSafeEqual(actualBuf, expectedBuf)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as SignedTokenPayload;
+    if (!parsed?.id || typeof parsed.exp !== 'number' || parsed.exp < Date.now()) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function generateId(prefix: string): string {
   return `${prefix}_${crypto.randomBytes(8).toString('hex')}`;
 }
